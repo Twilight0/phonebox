@@ -126,8 +126,10 @@ internal static class ScrcpyMirror
         CancellationToken ct,
         Func<string?>? findProgram = null,
         Func<ProcessStartInfo, Process?>? startProcess = null,
-        TimeSpan? startupGrace = null)
+        TimeSpan? startupGrace = null,
+        Func<bool>? sessionEnding = null)
     {
+        ct.ThrowIfCancellationRequested();
         var scrcpyExe = (findProgram ?? FindProgram)();
         if (string.IsNullOrEmpty(scrcpyExe))
             return new Outcome(false, "missing", Messages["missing"]);
@@ -136,7 +138,10 @@ internal static class ScrcpyMirror
         if (serial is null)
             return new Outcome(false, "unknown", Messages["unknown"]);
 
-        var adbExe = AdbReverse.SessionEnding ? null : findAdb();
+        if ((sessionEnding ?? (() => AdbReverse.SessionEnding))())
+            return new Outcome(false, "failed", Messages["failed"]);
+
+        var adbExe = findAdb();
         var start = BuildStartInfo(scrcpyExe, serial, adbExe);
 
         Process? process;
@@ -158,44 +163,36 @@ internal static class ScrcpyMirror
         var stderrTask = DrainAsync(process.StandardError);
         var grace = startupGrace ?? StartupGrace;
 
-        try
+        // Once scrcpy has started, do not tie the grace wait or its output pipes to the HTTP request token:
+        // closing the page during the first two seconds must not disrupt a running scrcpy window.
+        var exitTask = process.WaitForExitAsync(CancellationToken.None);
+        var finished = await Task.WhenAny(exitTask, Task.Delay(grace));
+        if (finished != exitTask)
         {
-            var exitTask = process.WaitForExitAsync(ct);
-            var finished = await Task.WhenAny(exitTask, Task.Delay(grace, ct));
-            if (finished != exitTask)
+            // Still running after the grace window: let it run detached and dispose once it exits.
+            log.LogInformation("scrcpy: started for {Serial}", serial);
+            _ = exitTask.ContinueWith(_ =>
             {
-                // Still running after the grace window: let it run detached and dispose once it exits.
-                log.LogInformation("scrcpy: started for {Serial}", serial);
-                _ = exitTask.ContinueWith(_ =>
-                {
-                    CloseQuietly(process.StandardOutput);
-                    CloseQuietly(process.StandardError);
-                    process.Dispose();
-                }, TaskScheduler.Default);
-                return new Outcome(true);
-            }
-
-            await exitTask;
-            string outText = "", errText = "";
-            try { outText = await stdoutTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
-            try { errText = await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
-            var code = process.ExitCode;
-            CloseQuietly(process.StandardOutput);
-            CloseQuietly(process.StandardError);
-            process.Dispose();
-
-            if (code == 0) return new Outcome(true);
-            var line = LastLine(errText, outText) ?? Messages["failed"];
-            log.LogWarning("scrcpy: exited with code {Code} ({Line})", code, line);
-            return new Outcome(false, "failed", line);
+                CloseQuietly(process.StandardOutput);
+                CloseQuietly(process.StandardError);
+                process.Dispose();
+            }, TaskScheduler.Default);
+            return new Outcome(true);
         }
-        catch (OperationCanceledException)
-        {
-            CloseQuietly(process.StandardOutput);
-            CloseQuietly(process.StandardError);
-            process.Dispose();
-            throw;
-        }
+
+        await exitTask;
+        string outText = "", errText = "";
+        try { outText = await stdoutTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+        try { errText = await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+        var code = process.ExitCode;
+        CloseQuietly(process.StandardOutput);
+        CloseQuietly(process.StandardError);
+        process.Dispose();
+
+        if (code == 0) return new Outcome(true);
+        var line = LastLine(errText, outText) ?? Messages["failed"];
+        log.LogWarning("scrcpy: exited with code {Code} ({Line})", code, line);
+        return new Outcome(false, "failed", line);
     }
 
     private static async Task<string> DrainAsync(StreamReader reader)

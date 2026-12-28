@@ -168,4 +168,59 @@ public sealed class ScrcpyMirrorTests
     [InlineData("  \n ", "  ", null)]
     public void LastLinePicksLastNonEmptyErrorOrOutputLine(string err, string output, string? expected) =>
         Assert.Equal(expected, ScrcpyMirror.LastLine(err, output));
+
+    [Fact]
+    public async Task SessionEndingReturnsFailedWithoutStartingScrcpy()
+    {
+        var started = false;
+        var outcome = await ScrcpyMirror.StartAsync(
+            "HW12345",
+            ["R5CT0XYZ"],
+            [new DeviceEntry("R5CT0XYZ", ["R5CT0XYZ"], "Pixel", "Pixel 8", "HW12345")],
+            _ => [],
+            () => "/usr/bin/adb",
+            NullLogger.Instance,
+            CancellationToken.None,
+            findProgram: () => "/usr/bin/scrcpy",
+            startProcess: _ => { started = true; return null; },
+            sessionEnding: () => true);
+
+        Assert.False(outcome.Ok);
+        Assert.Equal("failed", outcome.ErrorKind);
+        Assert.False(started);
+    }
+
+    [Fact]
+    public async Task RequestCancellationAfterStartDoesNotAbortRunningProcessWait()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var cts = new CancellationTokenSource();
+        var outcome = await ScrcpyMirror.StartAsync(
+            "phoneId1",
+            ["R5CT0XYZ"],
+            [],
+            id => id == "phoneId1" ? ["R5CT0XYZ"] : [],
+            () => "/usr/bin/adb",
+            NullLogger.Instance,
+            cts.Token,
+            findProgram: () => "/usr/bin/scrcpy",
+            startProcess: _ =>
+            {
+                var sh = new ProcessStartInfo("/bin/sh");
+                sh.ArgumentList.Add("-c");
+                sh.ArgumentList.Add("sleep 0.2; echo 'late failure' >&2; exit 1");
+                sh.UseShellExecute = false;
+                sh.RedirectStandardOutput = true;
+                sh.RedirectStandardError = true;
+                var proc = Process.Start(sh);
+                cts.Cancel();
+                return proc;
+            },
+            startupGrace: TimeSpan.FromSeconds(2));
+
+        Assert.False(outcome.Ok);
+        Assert.Equal("failed", outcome.ErrorKind);
+        Assert.Equal("late failure", outcome.Error);
+    }
 }

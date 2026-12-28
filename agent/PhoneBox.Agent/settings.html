@@ -5901,7 +5901,10 @@ $('pluginRescan').onclick = rescanPlugins;
 // ---------------------------------------------------------------- phones
 let phonesSeen = [];
 async function loadPhones(renderList = true) {
+  const prevAdb = new Map(phonesSeen.map((p) => [p.id, !!p.adbConnected]));
   try { phonesSeen = await (await fetch('/api/phones')).json(); } catch (_) { return; }
+  const adbChanged = phonesSeen.length !== prevAdb.size
+    || phonesSeen.some((p) => prevAdb.get(p.id) !== !!p.adbConnected);
   guidePhonesLoaded = true;
   previewPhones = phonesSeen.filter(p => p.viewport && Date.now() - p.lastSeen < 45_000);
   if (!previewPhones.some(p => p.id === previewDeviceId)) previewDeviceId = '';
@@ -5909,7 +5912,7 @@ async function loadPhones(renderList = true) {
     automaticPreviewDeviceId = previewPhones[0]?.id ?? '';
   syncPreviewViewports();
   if ($('openPhoneMenu').hidden) renderOpenPhonePick();
-  if (renderList) renderPhones();
+  if (renderList || (adbChanged && !$('phoneList').contains(document.activeElement))) renderPhones();
   refreshGuide();
 }
 
