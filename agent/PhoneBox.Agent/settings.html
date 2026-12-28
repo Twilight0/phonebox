@@ -5900,11 +5900,16 @@ $('pluginRescan').onclick = rescanPlugins;
 
 // ---------------------------------------------------------------- phones
 let phonesSeen = [];
+let renderedPhonesAdb = new Map();
+function phoneAdbSnapshot(list) {
+  return new Map(list.map((p) => [p.id, !!p.adbConnected]));
+}
+function phoneAdbChanged(list) {
+  return list.length !== renderedPhonesAdb.size
+    || list.some((p) => renderedPhonesAdb.get(p.id) !== !!p.adbConnected);
+}
 async function loadPhones(renderList = true) {
-  const prevAdb = new Map(phonesSeen.map((p) => [p.id, !!p.adbConnected]));
   try { phonesSeen = await (await fetch('/api/phones')).json(); } catch (_) { return; }
-  const adbChanged = phonesSeen.length !== prevAdb.size
-    || phonesSeen.some((p) => prevAdb.get(p.id) !== !!p.adbConnected);
   guidePhonesLoaded = true;
   previewPhones = phonesSeen.filter(p => p.viewport && Date.now() - p.lastSeen < 45_000);
   if (!previewPhones.some(p => p.id === previewDeviceId)) previewDeviceId = '';
@@ -5912,7 +5917,7 @@ async function loadPhones(renderList = true) {
     automaticPreviewDeviceId = previewPhones[0]?.id ?? '';
   syncPreviewViewports();
   if ($('openPhoneMenu').hidden) renderOpenPhonePick();
-  if (renderList || (adbChanged && !$('phoneList').contains(document.activeElement))) renderPhones();
+  if (renderList || (phoneAdbChanged(phonesSeen) && !$('phoneList').contains(document.activeElement))) renderPhones();
   refreshGuide();
 }
 
@@ -6001,6 +6006,7 @@ function renderPhones() {
   cfg.phones ??= [];
   const ago = (ms) => { if (!ms) return tc('not seen since the agent started'); const s = (Date.now() - ms) / 1000; return s < 15 ? tc('connected now') : s < 3600 ? tcv('seen {n} min ago', { n: Math.round(s / 60) }) : tcv('seen {n} h ago', { n: Math.round(s / 3600) }); };
   const list = phonesSeen.length ? phonesSeen : [];
+  renderedPhonesAdb = phoneAdbSnapshot(list);
   if (!list.length) {
     $('phoneList').replaceChildren(h('p', { class: 'hint', 'data-i18n': 's.phones.empty' }, t('s.phones.empty')));
     renderBlockedPhones();
@@ -6307,7 +6313,9 @@ function mirrorEl(statusEl, id) {
 }
 function mirrorBtnEl(btn, id) {
   const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : String(id).replace(/"/g, '\\"');
-  return $('phoneList').querySelector(`[data-mirror-id="${escaped}"]`) || (btn?.isConnected ? btn : null);
+  return $('phoneList').querySelector(`[data-mirror-id="${escaped}"]`)
+    || $('wifiAdbPhones').querySelector(`[data-hw="${escaped}"][data-role="mirror"]`)
+    || (btn?.isConnected ? btn : null);
 }
 async function mirrorWithScrcpy(id, statusEl, btn) {
   const liveStatus = () => mirrorEl(statusEl, id);
@@ -6377,7 +6385,7 @@ function renderWifiAdbPhones(info) {
     const forget = h('button', { class: 'btn sm', type: 'button', 'data-hw': p.hwSerial, 'data-role': 'forget' }, t('s.conn.wifiForget'));
     forget.onclick = () => wifiAdbPhoneAction('forget', { hwSerial: p.hwSerial });
     const mirror = scrcpyAvailable && state === 'connected' && p.hwSerial
-      ? h('button', { class: 'btn sm', type: 'button', 'data-hw': p.hwSerial, 'data-role': 'mirror', onclick: (e) => mirrorWithScrcpy(p.hwSerial, $('wifiAdbStatus'), e.currentTarget) }, t('s.conn.mirrorScrcpy'))
+      ? h('button', { class: 'btn sm', type: 'button', 'data-hw': p.hwSerial, 'data-role': 'mirror', disabled: mirrorPending.has(p.hwSerial), onclick: (e) => mirrorWithScrcpy(p.hwSerial, $('wifiAdbStatus'), e.currentTarget) }, t('s.conn.mirrorScrcpy'))
       : null;
     return h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:6px 0' },
       h('b', {}, p.name || p.hwSerial), h('span', { class: 'hint' }, p.hwSerial + ' · ' + p.endpoint), pill,
