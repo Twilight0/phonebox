@@ -28,7 +28,7 @@ internal static class ScrcpyMirror
     };
 
     /// <summary>How long we wait after starting scrcpy to catch an immediate exit and report its last line.</summary>
-    internal static TimeSpan StartupGrace = TimeSpan.FromMilliseconds(400);
+    internal static TimeSpan StartupGrace = TimeSpan.FromSeconds(2); // it asks adb for the phone first, which takes about a second
 
     private const int MaxErrorLength = 240;
 
