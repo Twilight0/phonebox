@@ -82,3 +82,19 @@ test('loadPhones(false) redraws when adbConnected changes', async ({ page }) => 
   });
   await expect(page.locator('#phoneList [data-role="mirror"]')).toHaveCount(1);
 });
+
+test('keeps mirror error visible across loadPhones(false) redraws', async ({ page }) => {
+  await open(page, {
+    scrcpy: true,
+    phones: [phone('p1', 'Pixel 8', true), phone('p2', 'Galaxy S23', false)],
+    mirrorResponse: { ok: false, errorKind: 'failed', error: 'ERROR: Device unauthorized' },
+  });
+  const firstRow = page.locator('#phoneList .phone-row').first();
+  await firstRow.locator('[data-role="mirror"]').click();
+  await expect(firstRow).toContainText('ERROR: Device unauthorized');
+  await page.evaluate(() => {
+    window.scrcpyState.phones = [window.scrcpyState.phones[0], { ...window.scrcpyState.phones[1], adbConnected: true, via: 'USB' }];
+    return loadPhones(false);
+  });
+  await expect(page.locator('#phoneList .phone-row').first()).toContainText('ERROR: Device unauthorized');
+});
