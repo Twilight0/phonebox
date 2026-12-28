@@ -62,6 +62,22 @@ public sealed class ScrcpyMirrorTests
         // Raw ADB serial is never accepted directly when it does not match a known id or hwSerial
         Assert.Null(ScrcpyMirror.ResolveSerial("R5CT0XYZ", attached, entries, _ => []));
         Assert.Null(ScrcpyMirror.ResolveSerial("192.168.1.20:41000", attached, entries, _ => []));
+
+        // Combines candidates from all sources before picking: USB from entries beats Wi-Fi from serialsForDevice
+        Assert.Equal("R5CT0XYZ", ScrcpyMirror.ResolveSerial(
+            "HW12345",
+            attached,
+            entries,
+            id => id == "HW12345" ? ["192.168.1.20:41000"] : []));
+
+        // Uses known attached hardware serial mapping even when DeviceEntry.Hw has not been read yet
+        var uncachedEntries = new[] { new DeviceEntry("R5CT0XYZ", ["R5CT0XYZ"], null, null, null) };
+        Assert.Equal("R5CT0XYZ", ScrcpyMirror.ResolveSerial(
+            "HW12345",
+            ["R5CT0XYZ"],
+            uncachedEntries,
+            _ => [],
+            id => id == "HW12345" ? ["R5CT0XYZ"] : []));
     }
 
     [Fact]
