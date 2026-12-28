@@ -1701,13 +1701,14 @@ W.sessions = {
     // One paint for the fold: rows in server order minus the ones currently live, then at
     // most one trailing control (Load more when a page follows, Retry after a failure, an
     // empty note when there is nothing). Called by every path that can change visibility.
-    const histPaint = (more, retry) => {
+    const histPaint = (more, retry, note) => {
       const live = liveIds();
       const kids = [];
       for (const [id, r] of histRows) {
         if (live.has(id)) continue; // hidden while live, kept so it returns when the chat ends
         kids.push(histRow(r));
       }
+      if (note) kids.push(note); // why the last page is missing, above its Retry
       if (more) kids.push(more);
       else if (retry) kids.push(retry);
       else if (!kids.length) kids.push(h('div', 'empty', tp('No history yet')));
@@ -2189,7 +2190,9 @@ W.sessions = {
           // in the map, so the repaint only rebuilds a handful of DOM nodes and carries the
           // trailing button over. This runs even when histLoaded is false (e.g. after a failed
           // append): the rows already read stay visible and their live/hidden state stays current. #1693
-          histPaint(histBody.querySelector('.wb-history-more'), null);
+          const trailing = histBody.querySelector('.wb-history-more');
+          // a note beside the button says that the last page failed: it stays until Retry gets an answer
+          histPaint(trailing, null, trailing && histBody.querySelector('.empty'));
         }
         histWrap.hidden = !wbOn;
         }
